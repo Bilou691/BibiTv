@@ -151,14 +151,19 @@ internal fun HomeScreen(vm: AppViewModel) {
             }
         }
         item {
-            ShelfRow("Top 10 des films de la semaine",
-                if (home.moviesFromTmdb) "Tendances de la semaine (TMDB), disponibles dans votre catalogue" else "Nouveautés de la semaine les mieux notées",
-                home.topMovies, key = { it.item.key }) { r -> RankedPoster(r, { vm.open(r.item) }, { vm.itemMenu(r.item) }, noEpg) }
+            ShelfRow("Ma liste", if (myList.size == 1) "1 titre" else "${myList.size} titres", myList, key = { it.key }) { m ->
+                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
+            }
         }
         item {
-            ShelfRow("Top 10 des séries de la semaine",
-                if (home.seriesFromTmdb) "Tendances de la semaine (TMDB), disponibles dans votre catalogue" else "Nouveautés de la semaine les mieux notées",
-                home.topSeries, key = { it.item.key }) { r -> RankedPoster(r, { vm.open(r.item) }, { vm.itemMenu(r.item) }, noEpg) }
+            ShelfRow("Nouveaux films", "Derniers ajouts au catalogue", recentMovies, key = { it.key }) { m ->
+                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
+            }
+        }
+        item {
+            ShelfRow("Nouvelles séries", "Dernières séries ajoutées ou mises à jour", recentSeries, key = { it.key }) { m ->
+                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
+            }
         }
         item {
             if (rows != null && forMovies.isEmpty() && forSeries.isEmpty()) {
@@ -191,6 +196,16 @@ internal fun HomeScreen(vm: AppViewModel) {
             }
         }
         item {
+            ShelfRow("Top 10 des films de la semaine",
+                if (home.moviesFromTmdb) "Tendances de la semaine (TMDB), disponibles dans votre catalogue" else "Nouveautés de la semaine les mieux notées",
+                home.topMovies, key = { it.item.key }) { r -> RankedPoster(r, { vm.open(r.item) }, { vm.itemMenu(r.item) }, noEpg) }
+        }
+        item {
+            ShelfRow("Top 10 des séries de la semaine",
+                if (home.seriesFromTmdb) "Tendances de la semaine (TMDB), disponibles dans votre catalogue" else "Nouveautés de la semaine les mieux notées",
+                home.topSeries, key = { it.item.key }) { r -> RankedPoster(r, { vm.open(r.item) }, { vm.itemMenu(r.item) }, noEpg) }
+        }
+        item {
             val favChans = rows?.favChannels ?: emptyList()
             ShelfRow("Favoris", "Tes chaînes préférées (appui long sur une chaîne pour en ajouter)", favChans, key = { it.key }) { ch ->
                 ChannelCard(ch.title, ch.imageUrl, { vm.playChannel(ch, favChans) }, { vm.itemMenu(ch) }, onFocus = { vm.focusChannel(ch) }, focusKey = "fav:" + ch.key)
@@ -207,21 +222,6 @@ internal fun HomeScreen(vm: AppViewModel) {
             ShelfRow("Chaînes regardées récemment", "Pour zapper rapidement", chans) { h ->
                 val ch = live.firstOrNull { it.id == h.itemId }
                 ChannelCard(h.title, h.imageUrl, { vm.resume(h, chans) }, { vm.historyMenu(h) }, onFocus = { ch?.let { vm.focusChannel(it) } }, focusKey = "recent:" + h.key)
-            }
-        }
-        item {
-            ShelfRow("Ma liste", if (myList.size == 1) "1 titre" else "${myList.size} titres", myList, key = { it.key }) { m ->
-                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
-            }
-        }
-        item {
-            ShelfRow("Nouveaux films", "Derniers ajouts au catalogue", recentMovies, key = { it.key }) { m ->
-                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
-            }
-        }
-        item {
-            ShelfRow("Nouvelles séries", "Dernières séries ajoutées ou mises à jour", recentSeries, key = { it.key }) { m ->
-                PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg)
             }
         }
         if (home.errors.isNotEmpty()) item {
@@ -315,6 +315,13 @@ internal fun CatalogScreen(vm: AppViewModel, section: Section) {
         select(id)
     }
 
+    // Retour au milieu d'une longue grille : on remonte d'abord en haut (comme sur l'accueil), puis un 2e Retour quitte l'onglet.
+    val gridReq = remember { FocusRequester() }
+    val gridScrolled by remember { androidx.compose.runtime.derivedStateOf { gridState.firstVisibleItemIndex > 0 } }
+    BackHandler(enabled = gridScrolled && vm.detail == null && vm.player == null) {
+        scope.launch { gridState.scrollToItem(0); gridReq.requestWhenReady() }
+    }
+
     if (all == null) {
         vm.loadErrors[section]?.let { err ->
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -396,14 +403,14 @@ internal fun CatalogScreen(vm: AppViewModel, section: Section) {
                 Text(if (query.isNotBlank()) "Aucun résultat." else "Cette catégorie est vide.", color = C.Text2, fontSize = 17.sp,
                     modifier = Modifier.padding(40.dp))
             } else if (section == Section.Live) {
-                LazyVerticalGrid(GridCells.Adaptive(210.dp), state = gridState, contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 12.dp, bottom = 160.dp),
+                LazyVerticalGrid(GridCells.Adaptive(210.dp), state = gridState, modifier = Modifier.focusRequester(gridReq).focusGroup(), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 12.dp, bottom = 160.dp),
                     horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                     items(list) { ch ->
                         ChannelCard(ch.title, ch.imageUrl, { vm.playChannel(ch, list) }, { vm.itemMenu(ch) }, onFocus = { vm.focusChannel(ch) }, width = 210.dp, focusKey = ch.key)
                     }
                 }
             } else {
-                LazyVerticalGrid(GridCells.Adaptive(160.dp), state = gridState, contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 12.dp, bottom = 60.dp),
+                LazyVerticalGrid(GridCells.Adaptive(160.dp), state = gridState, modifier = Modifier.focusRequester(gridReq).focusGroup(), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 12.dp, bottom = 60.dp),
                     horizontalArrangement = Arrangement.spacedBy(22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                     items(list, key = { it.key }) { m -> PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, width = 160.dp) }
                 }

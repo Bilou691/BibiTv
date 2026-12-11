@@ -731,6 +731,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Épisode que « Lecture » lance : celui en cours, sinon le suivant à voir, sinon le premier. */
+    fun nextEpisode(): Episode? {
+        val item = detail ?: return null
+        val info = seriesInfo ?: return null
+        val all = info.seasons.flatMap { it.episodes }
+        val h = ProfileStore.profile.history.firstOrNull { it.key == item.key }
+        val cur = all.firstOrNull { it.id == h?.episodeId }
+        // Épisode terminé (sans position à reprendre) : on propose le suivant.
+        if (cur != null && h?.hasProgress != true && ProfileStore.isWatched(ProfileStore.episodeKey(cur.id))) {
+            val i = all.indexOf(cur)
+            if (i < all.size - 1) return all[i + 1]
+        }
+        return cur ?: all.firstOrNull { !ProfileStore.isWatched(ProfileStore.episodeKey(it.id)) } ?: all.firstOrNull()
+    }
+
     fun playDetail() {
         val item = detail ?: return
         val v = variant ?: return
@@ -738,11 +753,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playMovie(item, v, v.extension ?: movieInfo?.extension, v.tag)
         } else {
             val info = seriesInfo ?: return
-            val all = info.seasons.flatMap { it.episodes }
-            val h = ProfileStore.profile.history.firstOrNull { it.key == item.key }
-            val ep = all.firstOrNull { it.id == h?.episodeId }
-                ?: all.firstOrNull { !ProfileStore.isWatched(ProfileStore.episodeKey(it.id)) }
-                ?: all.firstOrNull() ?: return
+            val ep = nextEpisode() ?: return
             playSeries(item, v.id, info, ep)
         }
     }

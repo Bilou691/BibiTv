@@ -116,7 +116,10 @@ fun DetailScreen(item: MediaItem, vm: AppViewModel) {
 
                         Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             val canPlay = v != null && (v.kind == Section.Movies || series?.seasons?.isNotEmpty() == true)
-                            PillButton(if (canPlay) "▶  Lecture" else "Chargement…", { if (canPlay) vm.playDetail() }, Modifier.focusRequester(playFocus), primary = true)
+                            PillButton(if (!canPlay) "Chargement…" else if (v?.kind == Section.Series) {
+                                @Suppress("UNUSED_VARIABLE") val r2 = rev
+                                vm.nextEpisode()?.let { e -> "▶  " + (if (ProfileStore.profile.history.any { it.key == item.key }) "Reprendre · " else "Lecture · ") + e.label.take(28) } ?: "▶  Lecture"
+                            } else "▶  Lecture", { if (canPlay) vm.playDetail() }, Modifier.focusRequester(playFocus), primary = true)
                             @Suppress("UNUSED_VARIABLE") val r = rev
                             PillButton(if (ProfileStore.isFavorite(item)) "✓ Ma liste" else "+ Ma liste", { ProfileStore.toggleFavorite(item) })
                             val watched = ProfileStore.isWatched(item.key)
@@ -333,6 +336,7 @@ fun DownloadsScreen(vm: AppViewModel) {
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton("Actualiser", { refresh++ })
+                if (DownloadManager.items.any { it.state == com.bibitv.tv.data.DownloadState.Failed }) PillButton("Tout réessayer", { DownloadManager.retryAll() }, primary = true)
                 PillButton("Effacer les terminés", { DownloadManager.clearFinished() })
                 PillButton("Fermer", { vm.showDownloads = false }, primary = true)
             }
