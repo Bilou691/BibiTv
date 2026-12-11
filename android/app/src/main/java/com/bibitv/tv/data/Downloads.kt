@@ -108,6 +108,17 @@ object DownloadManager {
             }
             items += item
         }
+        // Un téléchargement interrompu (app fermée, TV éteinte) reprend tout seul au démarrage s'il y a un compte connecté.
+        if (!SettingsStore.username.isNullOrBlank()) {
+            var resumed = false
+            for (d in saved.indices) {
+                val item = items[d]
+                if (saved[d].state in listOf(DownloadState.Running, DownloadState.Queued) && item.target.available) {
+                    item.state = DownloadState.Queued; item.status = "En attente"; resumed = true
+                }
+            }
+            if (resumed) scope.launch { process() }
+        }
     }
 
     private fun persist() {
@@ -284,6 +295,11 @@ object DownloadManager {
         process()
     }
 
+    /** Relance tous les téléchargements en échec ou interrompus (reprise là où ils s'étaient arrêtés). */
+    fun retryAll() {
+        items.filter { it.state == DownloadState.Failed }.forEach { retry(it) }
+    }
+
     fun clearFinished() {
         items.removeAll { !it.isActive }
         persist()
@@ -297,6 +313,7 @@ object DownloadManager {
         if (running || items.none { it.state == DownloadState.Queued }) return
         running = true
         startService()
+        acquireLocks()
         scope.launch {
             try {
                 while (true) {
@@ -307,9 +324,43 @@ object DownloadManager {
                 }
             } finally {
                 running = false
+                releaseLocks()
                 stopService()
             }
         }
+    }
+
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    /** Pendant un téléchargement : le processeur et le Wi-Fi ne se mettent pas en veille (la TV coupait la connexion). */
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        runCatching {
+            val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "BibiTV:download").apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+        }
+        runCatching {
+            val wm = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "BibiTV:download").apply { setReferenceCounted(false); acquire() }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null; wifiLock = null
+    }
+
+    /** Cause d'échec lisible. */
+    private fun explain(e: Exception): String = when {
+        e is IllegalStateException && e.message?.startsWith("HTTP 4") == true ->
+            "${e.message} : connexion refusée (trop de connexions simultanées sur l'abonnement ?)"
+        e is IllegalStateException && e.message?.startsWith("HTTP 5") == true -> "${e.message} : le serveur ne répond pas correctement"
+        e is java.io.IOException && e.message?.contains("ENOSPC") == true -> "espace disque insuffisant"
+        e is java.net.SocketTimeoutException -> "aucune donnée reçue (réseau coupé ou serveur lent)"
+        e is java.net.UnknownHostException -> "serveur introuvable (réseau coupé ?)"
+        else -> e.message ?: "erreur réseau"
     }
 
     private suspend fun download(item: DownloadItem) {
@@ -322,7 +373,39 @@ object DownloadManager {
         item.state = DownloadState.Running
         item.status = "Connexion…"
         persist()
-        try {
+        // Coupure réseau / serveur : jusqu'à 5 reprises automatiques (attente 5, 10, 20, 40 s), le fichier partiel est conservé.
+        var attempt = 0
+        while (true) {
+            try {
+                transfer(item)
+                item.progress = 1f
+                item.status = "Terminé"
+                item.state = DownloadState.Done
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                item.state = DownloadState.Canceled
+                item.status = "Annulé"
+                break
+            } catch (e: Exception) {
+                val canResume = item.target.path != null
+                if (attempt >= 5 || item.state == DownloadState.Canceled || !canResume && attempt >= 1) {
+                    item.state = DownloadState.Failed
+                    item.status = "Échec : ${explain(e)} — « Réessayer » pour reprendre"
+                    break
+                }
+                attempt++
+                val wait = 5_000L shl (attempt - 1).coerceAtMost(3)
+                item.status = "Reconnexion ($attempt/5) : ${explain(e)}"
+                try { kotlinx.coroutines.delay(wait) } catch (c: kotlinx.coroutines.CancellationException) {
+                    item.state = DownloadState.Canceled; item.status = "Annulé"; break
+                }
+            }
+        }
+        persist()
+    }
+
+    private suspend fun transfer(item: DownloadItem) {
+        run {
             withContext(Dispatchers.IO) {
                 // Reprise : si un fichier partiel existe (support local), on demande la suite.
                 val part = item.target.path?.let { File(File(it, item.relativePath).path + ".part") }
@@ -332,6 +415,14 @@ object DownloadManager {
                 XtreamClient.http.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
                     .newCall(builder.build()).execute().use { resp ->
+                        // 416 : le fichier partiel est déjà complet → on le valide.
+                        if (resp.code == 416 && already > 0) {
+                            val (out, finalize) = openOutput(item.target, item.relativePath, append = true)
+                            out.close()
+                            val location = finalize(true, true)
+                            withContext(Dispatchers.Main) { item.location = location }
+                            return@use
+                        }
                         if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                         val body = resp.body ?: throw IllegalStateException("Réponse vide")
                         val resumed = already > 0 && resp.code == 206
@@ -362,6 +453,8 @@ object DownloadManager {
                                         withContext(Dispatchers.Main) { item.status = status; item.progress = p }
                                     }
                                 }
+                                // Flux coupé avant la fin sans erreur : on ne valide pas un fichier tronqué, on reprend.
+                                if (total > 0 && done < total) throw java.io.IOException("flux interrompu à ${size(done)} sur ${size(total)}")
                             }
                             ok = true
                         } finally {
@@ -370,17 +463,7 @@ object DownloadManager {
                         }
                     }
             }
-            item.progress = 1f
-            item.status = "Terminé"
-            item.state = DownloadState.Done
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            item.state = DownloadState.Canceled
-            item.status = "Annulé"
-        } catch (e: Exception) {
-            item.state = DownloadState.Failed
-            item.status = "Échec : ${e.message ?: "erreur réseau"} — « Réessayer » pour reprendre"
         }
-        persist()
     }
 
     private fun deletePart(item: DownloadItem) {
