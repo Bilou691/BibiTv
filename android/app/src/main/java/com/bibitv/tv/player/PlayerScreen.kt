@@ -369,6 +369,12 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
         trackMenu = (if (audio) "Langue audio" else "Sous-titres") to actions.ifEmpty { listOf((if (audio) "Aucune piste audio" else "Aucun sous-titre") to {}) }
     }
 
+    // Lecture en streaming : les téléchargements se mettent en pause (une seule connexion autorisée chez la plupart des abonnements).
+    DisposableEffect(Unit) {
+        com.bibitv.tv.data.DownloadManager.playbackActive = req.playlist.firstOrNull()?.url?.startsWith("http") == true
+        onDispose { com.bibitv.tv.data.DownloadManager.playbackActive = false }
+    }
+
     DisposableEffect(Unit) {
         mp.setEventListener { ev ->
             when (ev.type) {

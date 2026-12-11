@@ -82,6 +82,14 @@ object DownloadManager {
 
     val items = mutableStateListOf<DownloadItem>()
 
+    /**
+     * true pendant une lecture en streaming : les abonnements IPTV n'autorisent souvent qu'une connexion,
+     * donc les téléchargements se mettent en pause (fichier partiel conservé) et reprennent à la fermeture du lecteur.
+     */
+    @Volatile var playbackActive = false
+
+    private class PausedForPlayback : Exception()
+
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     private lateinit var store: android.util.AtomicFile
 
@@ -317,6 +325,11 @@ object DownloadManager {
         scope.launch {
             try {
                 while (true) {
+                    if (playbackActive) {
+                        items.filter { it.state == DownloadState.Queued }.forEach { it.status = "En pause pendant la lecture" }
+                        while (playbackActive) kotlinx.coroutines.delay(1500)
+                        items.filter { it.state == DownloadState.Queued }.forEach { it.status = "En attente" }
+                    }
                     val next = items.lastOrNull { it.state == DownloadState.Queued } ?: break
                     val job = launch { download(next) }
                     next.job = job
@@ -386,6 +399,10 @@ object DownloadManager {
                 item.state = DownloadState.Canceled
                 item.status = "Annulé"
                 break
+            } catch (e: PausedForPlayback) {
+                item.state = DownloadState.Queued
+                item.status = "En pause pendant la lecture"
+                break
             } catch (e: Exception) {
                 val canResume = item.target.path != null
                 if (attempt >= 5 || item.state == DownloadState.Canceled || !canResume && attempt >= 1) {
@@ -439,6 +456,7 @@ object DownloadManager {
                                 var lastTick = System.currentTimeMillis()
                                 while (true) {
                                     ensureActive()
+                                    if (playbackActive && item.target.path != null) throw PausedForPlayback()
                                     val n = src.read(buf)
                                     if (n < 0) break
                                     o.write(buf, 0, n)

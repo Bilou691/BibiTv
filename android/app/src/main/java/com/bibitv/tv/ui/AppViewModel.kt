@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab(val label: String) { Home("Accueil"), Live("En direct"), Movies("Films"), Series("Séries") }
+enum class Tab(val label: String) { Home("Accueil"), Live("En direct"), Movies("Films"), Series("Séries"), Search("🔍") }
 
 /** Élément de la liste de lecture du lecteur. */
 data class PlaylistEntry(
@@ -104,6 +104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Onglet « Recherche » de la barre du bas (smartphone / tablette). */
     var mobileSearch by mutableStateOf(false)
+    /** Recherche globale de la TV (onglet « Recherche ») : conservée quand on ouvre une fiche puis qu'on revient. */
+    var tvQuery by mutableStateOf("")
     /** Demande l'autorisation d'afficher la notification de téléchargement (Android 13+). */
     var requestNotificationPermission: (() -> Unit)? = null
 

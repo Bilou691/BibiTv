@@ -83,6 +83,7 @@ fun MainScreen(vm: AppViewModel) {
                 Tab.Live -> CatalogScreen(vm, Section.Live)
                 Tab.Movies -> CatalogScreen(vm, Section.Movies)
                 Tab.Series -> CatalogScreen(vm, Section.Series)
+                Tab.Search -> SearchTabScreen(vm)
             }
             EpgCard(vm, Modifier.align(Alignment.BottomEnd).padding(end = 40.dp, bottom = 30.dp))
             UpdateBanner(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp))
@@ -500,6 +501,73 @@ internal fun UpdateBanner(vm: AppViewModel, modifier: Modifier) {
             PillButton("Mettre à jour", { vm.startUpdate() }, primary = true)
         }
     }
+}
+
+/** Onglet « Recherche » : une saisie, puis les films, séries et chaînes qui correspondent (accents ignorés). */
+@Composable
+internal fun SearchTabScreen(vm: AppViewModel) {
+    var open by remember { mutableStateOf(false) }
+    val query = vm.tvQuery.trim()
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { listOf(Section.Movies, Section.Series, Section.Live).forEach { vm.loadSection(it) } }
+    val movies = vm.items[Section.Movies]
+    val series = vm.items[Section.Series]
+    val live = vm.items[Section.Live]
+    val results = remember(query, movies, series, live) {
+        if (query.length < 2) null
+        else {
+            val nq = com.bibitv.tv.data.TitleGrouper.normalize(query)
+            fun find(l: List<MediaItem>?) = l.orEmpty().asSequence()
+                .map { it to com.bibitv.tv.data.TitleGrouper.normalize(it.title) }
+                .filter { it.second.contains(nq) }
+                .sortedBy { if (it.second.startsWith(nq)) 0 else 1 } // les titres qui commencent par la saisie d'abord
+                .take(40).map { it.first }.toList()
+            Triple(find(movies), find(series), find(live))
+        }
+    }
+    val gutter = LocalDims.current.gutter
+    val noEpg: () -> Unit = { vm.clearEpg() }
+    LazyColumn(contentPadding = PaddingValues(bottom = 60.dp)) {
+        item {
+            Row(Modifier.padding(start = gutter, end = gutter, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton(if (query.isEmpty()) "🔍  Rechercher un film, une série, une chaîne…" else "🔍  « $query »  (modifier)", { open = true },
+                    Modifier.focusRequester(first), primary = true)
+                if (query.isNotEmpty()) {
+                    Spacer(Modifier.width(10.dp))
+                    PillButton("✕  Effacer", { vm.tvQuery = "" })
+                }
+            }
+        }
+        when {
+            results == null -> item {
+                Text("Saisissez au moins deux lettres : la recherche couvre tout le catalogue (films, séries et chaînes) et ignore les accents.",
+                    color = C.Text2, fontSize = 15.sp, modifier = Modifier.padding(start = gutter, end = gutter, top = 24.dp))
+            }
+            results.first.isEmpty() && results.second.isEmpty() && results.third.isEmpty() -> item {
+                Text(if (movies == null || series == null || live == null) "Chargement du catalogue…" else "Aucun résultat pour « $query ».",
+                    color = C.Text2, fontSize = 16.sp, modifier = Modifier.padding(start = gutter, end = gutter, top = 24.dp))
+            }
+            else -> {
+                item {
+                    ShelfRow("Films", "${results.first.size} résultat${if (results.first.size > 1) "s" else ""}", results.first, key = { it.key }) { m ->
+                        PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg, focusKey = "search:" + m.key)
+                    }
+                }
+                item {
+                    ShelfRow("Séries", "${results.second.size} résultat${if (results.second.size > 1) "s" else ""}", results.second, key = { it.key }) { m ->
+                        PosterCard(m, { vm.open(m) }, { vm.itemMenu(m) }, noEpg, focusKey = "search:" + m.key)
+                    }
+                }
+                item {
+                    val chans = results.third
+                    ShelfRow("Chaînes", "${chans.size} résultat${if (chans.size > 1) "s" else ""}", chans) { ch ->
+                        ChannelCard(ch.title, ch.imageUrl, { vm.playChannel(ch, chans) }, { vm.itemMenu(ch) }, onFocus = { vm.focusChannel(ch) }, focusKey = "search:" + ch.key)
+                    }
+                }
+            }
+        }
+    }
+    if (open) SearchDialog(vm.tvQuery, onDismiss = { open = false }) { q -> open = false; vm.tvQuery = q }
 }
 
 /** Fenêtre de recherche (fenêtre séparée : le focus ne peut pas s'échapper vers la grille). */
