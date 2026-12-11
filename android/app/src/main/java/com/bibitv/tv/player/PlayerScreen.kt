@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -52,11 +53,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -195,7 +198,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
     var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var format by remember { mutableIntStateOf(SettingsStore.videoFormat) }
     var trackMenu by remember { mutableStateOf<Pair<String, List<Pair<String, () -> Unit>>>?>(null) }
-    val state = remember { object { var resumed = -1; var liveRetries = 0; var pfd: ParcelFileDescriptor? = null; var seekTarget = 0L } }
+    val state = remember { object { var resumed = -1; var liveRetries = 0; var pfd: ParcelFileDescriptor? = null; var seekTarget = 0L; var streakAt = 0L; var streak = 0; var streakDir = 0 } }
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -277,6 +280,46 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
         delay(350)
         mp.setTime(state.seekTarget)
         pendingSeek = 0
+    }
+
+    /**
+     * Pas d'avance qui s'accélère quand on maintient la flèche (ou qu'on appuie vite) :
+     * 10 s, puis 30 s, 1 min, 3 min… (jamais moins de 1/40 de la durée au maximum).
+     */
+    fun streakStepMs(dir: Int): Long {
+        val now = System.currentTimeMillis()
+        state.streak = if (dir == state.streakDir && now - state.streakAt < 400) state.streak + 1 else 0
+        state.streakDir = dir; state.streakAt = now
+        return when {
+            state.streak < 4 -> 10_000L
+            state.streak < 12 -> 30_000L
+            state.streak < 24 -> 60_000L
+            else -> maxOf(180_000L, length / 40)
+        }
+    }
+
+    // Barre de lecture déplaçable : la position visée s'affiche tout de suite, le saut n'est envoyé qu'au relâchement.
+    var scrub by remember { mutableStateOf<Long?>(null) }
+    var seekBarFocused by remember { mutableStateOf(false) }
+    fun scrubBy(dir: Int) {
+        if (req.isLive || length <= 0 || !mp.isSeekable) return
+        val base = scrub ?: time
+        scrub = (base + dir * streakStepMs(dir)).coerceIn(0L, maxOf(0L, length - 1000))
+    }
+    fun commitScrub() {
+        val target = scrub ?: return
+        scrub = null
+        mp.setTime(target)
+        time = target
+        showOsd("→ " + fmt(target), 900)
+    }
+    LaunchedEffect(scrub) { if (scrub != null) { delay(800); commitScrub() } }
+
+    fun restart() {
+        if (req.isLive || !mp.isSeekable) return
+        pendingSeek = 0; scrub = null
+        mp.setTime(0); time = 0
+        showOsd("Retour au début")
     }
 
     fun togglePause() {
@@ -432,6 +475,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
 
     BackHandler {
         when {
+            scrub != null -> scrub = null
             trackMenu != null -> trackMenu = null
             controls && error == null -> controls = false
             else -> onClose()
@@ -454,8 +498,8 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                     Key.ChannelDown, Key.MediaPrevious, Key.PageUp -> { step(-1); true }
                     else -> if (!controls && trackMenu == null) {
                         when (ev.key) {
-                            Key.DirectionLeft -> { if (req.isLive) controls = true else seekBy(-10); true }
-                            Key.DirectionRight -> { if (req.isLive) controls = true else seekBy(30); true }
+                            Key.DirectionLeft -> { if (req.isLive) controls = true else seekBy(-(streakStepMs(-1) / 1000).toInt()); true }
+                            Key.DirectionRight -> { if (req.isLive) controls = true else seekBy((streakStepMs(1) / 1000).toInt()); true }
                             Key.DirectionUp -> { if (req.isLive) step(-1) else controls = true; true }
                             Key.DirectionDown -> { if (req.isLive) step(1) else controls = true; true }
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (!req.isLive) togglePause(); controls = true; true }
@@ -547,8 +591,35 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                         Text("●  EN DIRECT", color = C.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 16.dp))
                     } else if (seekable || length > 0) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 18.dp)) {
-                            Text(fmt(time), color = Color(0xCCFFFFFF), fontSize = 14.sp, modifier = Modifier.width(70.dp))
-                            ProgressLine(if (length > 0) time.toFloat() / length else 0f, Modifier.weight(1f))
+                            val shown = scrub ?: time
+                            Text(fmt(shown), color = if (scrub != null) Color.White else Color(0xCCFFFFFF), fontSize = 14.sp,
+                                fontWeight = if (scrub != null) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.width(70.dp))
+                            // ↑ depuis les boutons : ←/→ déplacent la position (de plus en plus vite si on maintient), OK valide.
+                            Box(
+                                Modifier.weight(1f).height(30.dp)
+                                    .onFocusChanged { seekBarFocused = it.isFocused; if (!it.isFocused && scrub != null) commitScrub() }
+                                    .onKeyEvent { ev ->
+                                        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                        when (ev.key) {
+                                            Key.DirectionLeft -> { scrubBy(-1); true }
+                                            Key.DirectionRight -> { scrubBy(1); true }
+                                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { if (scrub != null) commitScrub() else togglePause(); true }
+                                            else -> false
+                                        }
+                                    }
+                                    .focusable(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                val frac = if (length > 0) (shown.toFloat() / length).coerceIn(0f, 1f) else 0f
+                                val barH = if (seekBarFocused) 10.dp else 6.dp
+                                Box(Modifier.fillMaxWidth().height(barH).clip(RoundedCornerShape(5.dp)).background(Color(0x40FFFFFF)))
+                                Box(Modifier.fillMaxWidth(frac).height(barH).clip(RoundedCornerShape(5.dp)).background(if (seekBarFocused) Color.White else C.Blue))
+                                if (seekBarFocused) Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.CenterStart) {
+                                    Box(Modifier.fillMaxWidth(frac)) {
+                                        Box(Modifier.align(Alignment.CenterEnd).size(22.dp).clip(CircleShape).background(Color.White))
+                                    }
+                                }
+                            }
                             Text(fmt(length), color = Color(0xCCFFFFFF), fontSize = 14.sp, modifier = Modifier.width(70.dp).padding(start = 12.dp))
                         }
                     }
@@ -559,6 +630,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (req.playlist.size > 1) PillButton("⏮", { step(-1) }, compact = true)
+                        if (!req.isLive) PillButton("↺ Début", { restart() }, compact = true)
                         if (!req.isLive) PillButton("−10 s", { seekBy(-10) }, compact = true)
                         PillButton(if (playing) "❚❚  Pause" else "▶  Lecture", { togglePause() }, Modifier.focusRequester(playFocus), primary = true, compact = true)
                         if (!req.isLive) PillButton("+30 s", { seekBy(30) }, compact = true)
