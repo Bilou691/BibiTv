@@ -340,7 +340,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val french = catList.filter {
                 Regex("""(^|[^A-Za-z])(FR|VF|VFF|VFQ|FRENCH|FRANCE|FRANÇAIS)([^A-Za-z]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(it.name)
             }.map { it.id }.toSet()
-            val g = TitleGrouper.group(raw, merge = section != Section.Live) { it.categoryId in french }
+            val catNames = catList.associate { it.id to it.name }
+            val g = TitleGrouper.group(raw, merge = section != Section.Live, isFrench = { it.categoryId in french }, categoryName = { catNames[it.categoryId] })
             if (section == Section.Live) ChannelBrands.tag(g)
             g
         }
