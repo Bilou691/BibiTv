@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,9 @@ fun MainScreen(vm: AppViewModel) {
     BackHandler(enabled = vm.tab == Tab.Home && scrolled && vm.detail == null && vm.player == null) {
         scope.launch { vm.homeState.animateScrollToItem(0); vm.heroFocus.requestWhenReady() }
     }
+
+    // Restauration du focus sans tuile trouvée (rangée vidée, titre disparu) : on l'abandonne après 2 s.
+    FocusMemory.restoreKey?.let { k -> LaunchedEffect(k) { delay(2000); FocusMemory.expire(k) } }
 
     // La carte « programme TV » d'une chaîne survolée ne suit pas d'un onglet à l'autre.
     LaunchedEffect(vm.tab) { vm.clearEpg() }
@@ -254,8 +258,8 @@ private fun Hero(vm: AppViewModel, item: MediaItem?) {
                 PillButton("▶  Lecture", {
                     val v = item.variants.firstOrNull() ?: item
                     vm.playMovie(item, v, v.extension, v.tag)
-                }, Modifier.focusRequester(vm.heroFocus), primary = true, onFocus = noEpg)
-                PillButton("Plus d'infos", { vm.open(item) }, onFocus = noEpg)
+                }, Modifier.focusRequester(vm.heroFocus), primary = true, onFocus = noEpg, focusKey = "hero:play")
+                PillButton("Plus d'infos", { vm.open(item) }, onFocus = noEpg, focusKey = "hero:info")
             }
         }
     }

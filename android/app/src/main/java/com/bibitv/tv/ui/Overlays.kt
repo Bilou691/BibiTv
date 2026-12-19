@@ -413,7 +413,15 @@ fun SettingsScreen(vm: AppViewModel) {
                 val d = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE).format(java.util.Date(it))
                 Text("Abonnement valide jusqu'au $d", color = C.Text2, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
             }
-            Text("Serveur : ${SettingsStore.serverUrl}", color = C.Text3, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+
+            // Compte Xtream Codes : changer d'abonnement ou se déconnecter, en haut des réglages (plus besoin de défiler jusqu'en bas).
+            Text("COMPTE XTREAM CODES", color = C.Text2, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
+            Text("Serveur : ${SettingsStore.serverUrl}", color = C.Text, fontSize = 14.sp)
+            Text("Identifiant : ${SettingsStore.username}", color = C.Text, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+            FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PillButton("Changer de compte", { vm.switchAccount() })
+                PillButton("Se déconnecter", { vm.logout() })
+            }
 
             Text("VIDÉO", color = C.Text2, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 26.dp, bottom = 10.dp))
             if (com.bibitv.tv.data.Device.isTv) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -482,7 +490,6 @@ fun SettingsScreen(vm: AppViewModel) {
 
             FlowRow(Modifier.padding(top = 30.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton("Personnaliser mes goûts", { vm.showSettings = false; vm.showPersonalize = true })
-                PillButton("Se déconnecter", { vm.logout() })
                 PillButton("Fermer", { vm.showSettings = false }, primary = true)
             }
         }
