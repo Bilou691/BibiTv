@@ -246,6 +246,13 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
         }
         // Décodage matériel (MediaCodec) : indispensable pour la 4K HEVC fluide.
         media.setHWDecoderEnabled(SettingsStore.hardwareDecoding, false)
+        if (!SettingsStore.hardwareDecoding) {
+            // Décodage logiciel allégé : on saute le filtre de boucle (gain de 20 à 30 % de processeur, différence à peine visible)
+            // et on autorise les accélérations non conformes ; l'image reste nette en 1080p.
+            media.addOption(":avcodec-skiploopfilter=4")
+            media.addOption(":avcodec-fast")
+            media.addOption(":avcodec-threads=0")
+        }
         media.addOption(":network-caching=3000")
         mp.media = media
         media.release()
@@ -546,7 +553,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
             factory = { ctx ->
                 VLCVideoLayout(ctx).also {
                     it.setBackgroundColor(android.graphics.Color.BLACK)
-                    mp.attachViews(it, null, true, false)
+                    mp.attachViews(it, null, true, SettingsStore.textureView)
                 }
             },
             modifier = Modifier.fillMaxSize(),

@@ -460,6 +460,18 @@ fun SettingsScreen(vm: AppViewModel) {
                 }, activeColor = if (hw) C.Green else null)
             }
 
+            var tex by remember { mutableStateOf(SettingsStore.textureView) }
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Affichage compatible", color = C.Text, fontSize = 16.sp)
+                    Text("À essayer si l'image est noire avec le décodage matériel (au lieu de passer en logiciel, qui saccade). Prend effet à la prochaine vidéo.",
+                        color = C.Text2, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, end = 12.dp))
+                }
+                PillButton(if (tex) "Activé" else "Désactivé", {
+                    tex = !tex; SettingsStore.textureView = tex
+                }, activeColor = if (tex) C.Green else null)
+            }
+
             Text("PLAYLISTS", color = C.Text2, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 26.dp, bottom = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

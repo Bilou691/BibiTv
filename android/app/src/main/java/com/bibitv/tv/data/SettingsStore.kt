@@ -56,6 +56,14 @@ object SettingsStore {
         get() = prefs.getBoolean("hw_decoding", true)
         set(v) = prefs.edit().putBoolean("hw_decoding", v).apply()
 
+    /**
+     * Affichage compatible (TextureView) : à essayer si l'image reste noire avec le décodage matériel.
+     * Un peu moins fluide en 4K, mais fonctionne sur les TV dont la surface vidéo directe ne s'affiche pas.
+     */
+    var textureView: Boolean
+        get() = prefs.getBoolean("texture_view", false)
+        set(v) = prefs.edit().putBoolean("texture_view", v).apply()
+
     /** Format d'image : 0 = original (bandes noires possibles), 1 = zoom (remplit l'écran), 2 = étiré. */
     var videoFormat: Int
         get() = prefs.getInt("video_format", 0)
