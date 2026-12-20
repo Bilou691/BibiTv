@@ -40,7 +40,28 @@ object TitleGrouper {
         return Split(base.ifEmpty { title.trim() }, year, tag)
     }
 
-    fun group(items: List<MediaItem>, merge: Boolean, isFrench: ((MediaItem) -> Boolean)? = null): List<MediaItem> {
+    private val frenchRegex = Regex("""(^|[^A-Za-z])(FR|VF|VFF|VFQ|VFI|TRUEFRENCH|FRENCH|FRANCE|FRANCAIS|FRANÇAIS)([^A-Za-z]|$)""", RegexOption.IGNORE_CASE)
+    private val multiRegex = Regex("""(^|[^A-Za-z])MULTI([^A-Za-z]|$)""", RegexOption.IGNORE_CASE)
+    // Codes de langue en MAJUSCULES seulement (« de », « it », « es » sont des mots courants) ; noms de langues sans casse.
+    private val foreignCodes = Regex("""(^|[^A-Za-z])(AR|ARA|TR|ES|IT|DE|PT|NL|RU|HI|EN|ENG)([^A-Za-z]|$)""")
+    private val foreignNames = Regex("""(^|[^A-Za-z])(ARABIC|ARABE|TURK|TURKISH|SPANISH|ESPAGNOL|ENGLISH|ANGLAIS)([^A-Za-z]|$)""", RegexOption.IGNORE_CASE)
+    private val arabicScript = Regex("""[\u0600-\u06FF\u0750-\u077F]""")
+
+    /**
+     * Langue probable de l'affiche d'une version : > 0 français, < 0 arabe ou autre langue, 0 inconnu.
+     * Lue dans le préfixe / les étiquettes du titre (« FR| », « VF », « AR »…) et le nom de la catégorie.
+     */
+    fun languageScore(item: MediaItem, categoryName: String?): Int {
+        val prefix = prefixRegex.find(item.title.trim())?.value.orEmpty()
+        val text = prefix + " " + split(item.title).tag + " " + categoryName.orEmpty()
+        var score = 0
+        if (frenchRegex.containsMatchIn(text)) score += 3 else if (multiRegex.containsMatchIn(text)) score += 1
+        if (foreignCodes.containsMatchIn(text) || foreignNames.containsMatchIn(text)) score -= 2
+        if (arabicScript.containsMatchIn(item.title) || (categoryName != null && arabicScript.containsMatchIn(categoryName))) score -= 3
+        return score
+    }
+
+    fun group(items: List<MediaItem>, merge: Boolean, isFrench: ((MediaItem) -> Boolean)? = null, categoryName: ((MediaItem) -> String?)? = null): List<MediaItem> {
         if (!merge) {
             items.forEach {
                 it.groupKey = it.id
@@ -108,8 +129,10 @@ object TitleGrouper {
         return merged.map { (key, list) ->
             val variants = list.map { it.item }.sortedByDescending { qualityRank(it.tag) }
             val best = variants.firstOrNull { it.imageUrl != null } ?: variants[0]
-            val display = isFrench?.let { f -> list.firstOrNull { f(it.item) } } ?: list[0]
-            val image = isFrench?.let { f -> variants.firstOrNull { it.imageUrl != null && f(it) }?.imageUrl } ?: best.imageUrl
+            // Affiche et titre : toujours la version française quand elle existe (jamais l'arabe ou une autre langue en premier).
+            fun lang(i: MediaItem) = languageScore(i, categoryName?.invoke(i)) + (if (isFrench?.invoke(i) == true) 3 else 0)
+            val display = list.maxByOrNull { lang(it.item) } ?: list[0]
+            val image = variants.filter { it.imageUrl != null }.maxByOrNull { lang(it) }?.imageUrl ?: best.imageUrl
             MediaItem(
                 kind = best.kind,
                 id = best.id,

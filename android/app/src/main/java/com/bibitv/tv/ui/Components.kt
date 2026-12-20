@@ -101,6 +101,15 @@ object C {
  * élément de l'écran (l'onglet « Accueil »), ce qui changeait d'onglet. On retient donc la clé
  * de la dernière tuile focalisée et on la lui redonne quand elle réapparaît.
  */
+/** Préfixe des clés de focus : identifie la rangée qui contient la tuile. */
+val LocalFocusNamespace = androidx.compose.runtime.compositionLocalOf { "" }
+
+/** Position de défilement des rangées de l'accueil : conservée quand on ouvre une fiche puis qu'on revient. */
+object ShelfMemory {
+    val states = HashMap<String, androidx.compose.foundation.lazy.LazyListState>()
+    fun clear() = states.clear()
+}
+
 object FocusMemory {
     /** Clé de la dernière tuile qui a eu le focus (affiche, chaîne, épisode…). */
     var lastKey: String? = null
@@ -108,8 +117,10 @@ object FocusMemory {
     var restoreKey by mutableStateOf<String?>(null)
         private set
 
-    fun restore() { restoreKey = lastKey }
+    fun restore(key: String? = lastKey) { restoreKey = key }
     fun request(key: String) { restoreKey = key }
+    /** Abandonne une restauration qui n'a trouvé aucune tuile (sinon elle volerait le focus plus tard). */
+    fun expire(key: String) { if (restoreKey == key) restoreKey = null }
     fun consumed(key: String) { if (restoreKey == key) restoreKey = null }
 }
 
@@ -146,11 +157,15 @@ fun Focusable(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "scale")
-    val restore = focusKey != null && FocusMemory.restoreKey == focusKey
+    // Une même affiche peut figurer dans plusieurs rangées : la clé est préfixée par la rangée pour que le focus
+    // revienne dans la bonne.
+    val ns = LocalFocusNamespace.current
+    val fullKey = if (focusKey != null) ns + focusKey else null
+    val restore = fullKey != null && FocusMemory.restoreKey == fullKey
     val requester = if (restore) remember { FocusRequester() } else null
     if (requester != null) LaunchedEffect(requester) {
         requester.requestWhenReady()
-        FocusMemory.consumed(focusKey!!)
+        FocusMemory.consumed(fullKey!!)
     }
     Box(
         modifier
@@ -159,7 +174,7 @@ fun Focusable(
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) {
-                    if (focusKey != null) FocusMemory.lastKey = focusKey
+                    if (fullKey != null) FocusMemory.lastKey = fullKey
                     onFocus?.invoke()
                 }
             }
@@ -181,8 +196,9 @@ fun PillButton(
     onFocus: (() -> Unit)? = null,
     compact: Boolean = false,
     fill: Boolean = false,
+    focusKey: String? = null,
 ) {
-    Focusable(onClick, modifier, onFocus = onFocus, shape = RoundedCornerShape(24.dp), focusedScale = 1.05f, borderWidth = 0.dp) { focused ->
+    Focusable(onClick, modifier, onFocus = onFocus, shape = RoundedCornerShape(24.dp), focusedScale = 1.05f, borderWidth = 0.dp, focusKey = focusKey) { focused ->
         val bg = when {
             focused -> Color.White
             activeColor != null -> activeColor
@@ -317,8 +333,10 @@ fun ProgressLine(value: Float, modifier: Modifier = Modifier, color: Color = Col
 
 /** Rangée de l'accueil : titre, sous-titre et liste horizontale. */
 @Composable
-fun <T> ShelfRow(title: String, subtitle: String?, items: List<T>, key: ((T) -> Any)? = null, action: (@Composable () -> Unit)? = null, content: @Composable (T) -> Unit) {
+fun <T> ShelfRow(title: String, subtitle: String?, items: List<T>, key: ((T) -> Any)? = null, action: (@Composable () -> Unit)? = null,
+                 stateKey: String = title, content: @Composable (T) -> Unit) {
     if (items.isEmpty()) return
+    val listState = remember(stateKey) { ShelfMemory.states.getOrPut(stateKey) { androidx.compose.foundation.lazy.LazyListState() } }
     val d = LocalDims.current
     Column(Modifier.padding(top = if (d.compact) 20.dp else 30.dp)) {
         Row(Modifier.padding(horizontal = d.gutter), verticalAlignment = Alignment.CenterVertically) {
@@ -328,11 +346,14 @@ fun <T> ShelfRow(title: String, subtitle: String?, items: List<T>, key: ((T) -> 
             }
             action?.invoke()
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = d.gutter, vertical = if (d.compact) 10.dp else 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(d.gap),
-        ) {
-            if (key != null) items(items, key = key) { content(it) } else items(items) { content(it) }
+        androidx.compose.runtime.CompositionLocalProvider(LocalFocusNamespace provides "$stateKey|") {
+            LazyRow(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = d.gutter, vertical = if (d.compact) 10.dp else 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(d.gap),
+            ) {
+                if (key != null) items(items, key = key) { content(it) } else items(items) { content(it) }
+            }
         }
     }
 }

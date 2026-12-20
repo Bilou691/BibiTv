@@ -275,7 +275,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         home = null
         homeRows = null
         SettingsStore.password = null
+        ShelfMemory.clear()
         showSettings = false
+    }
+
+    /** Changer d'abonnement Xtream Codes : déconnexion et formulaire de connexion vide (serveur, identifiant, mot de passe). */
+    fun switchAccount() {
+        logout()
+        SettingsStore.serverUrl = ""
+        SettingsStore.username = ""
+        loginError = null
     }
 
     private var tabJob: Job? = null
@@ -284,6 +293,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun focusTab(t: Tab) {
         tabJob?.cancel()
         if (t == tab) return
+        // Juste après un retour de fiche / lecteur, un focus égaré sur la barre d'onglets ne doit pas changer d'onglet.
+        if (System.currentTimeMillis() - returnedAt < 1500) return
         tabJob = viewModelScope.launch { delay(400); tab = t }
     }
 
@@ -329,7 +340,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val french = catList.filter {
                 Regex("""(^|[^A-Za-z])(FR|VF|VFF|VFQ|FRENCH|FRANCE|FRANÇAIS)([^A-Za-z]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(it.name)
             }.map { it.id }.toSet()
-            val g = TitleGrouper.group(raw, merge = section != Section.Live) { it.categoryId in french }
+            val catNames = catList.associate { it.id to it.name }
+            val g = TitleGrouper.group(raw, merge = section != Section.Live, isFrench = { it.categoryId in french }, categoryName = { catNames[it.categoryId] })
             if (section == Section.Live) ChannelBrands.tag(g)
             g
         }
@@ -608,6 +620,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (h.kind == Section.Live) { resume(h, siblings); return }
         val item = byKey[h.key] ?: MediaItem(h.kind, h.itemId, h.title, h.imageUrl, "").also { it.variants = listOf(it) }
         focusEpisodeId = h.episodeId
+        detailOriginKey = FocusMemory.lastKey
         if (h.episodeId != null) FocusMemory.request("ep:" + h.episodeId)
         detailListState = androidx.compose.foundation.lazy.LazyListState()
         detail = item
@@ -672,7 +685,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // =================== Fiche détail ===================
 
+    /** Tuile qui a ouvert la fiche : c'est elle qui reprend le focus au retour (pas un épisode survolé dans la fiche). */
+    private var detailOriginKey: String? = null
+    private var returnedAt = 0L
+
     fun showDetail(item: MediaItem) {
+        detailOriginKey = FocusMemory.lastKey
         detailListState = androidx.compose.foundation.lazy.LazyListState()
         detail = item
         selectVariant(item.variants.firstOrNull() ?: item)
@@ -685,12 +703,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         movieInfo = null
         seriesInfo = null
         // La tuile qui avait ouvert la fiche reprend le focus.
-        FocusMemory.restore()
+        returnedAt = System.currentTimeMillis()
+        FocusMemory.restore(detailOriginKey ?: FocusMemory.lastKey)
     }
 
     /** Fermeture du lecteur : l'élément qui l'avait lancé (affiche, chaîne, épisode) reprend le focus. */
     fun closePlayer() {
         player = null
+        returnedAt = System.currentTimeMillis()
         FocusMemory.restore()
     }
 
