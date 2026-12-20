@@ -48,6 +48,14 @@ object SettingsStore {
         get() = prefs.getBoolean("direct_rendering", true)
         set(v) = prefs.edit().putBoolean("direct_rendering", v).apply()
 
+    /**
+     * Décodage vidéo par le processeur graphique de la TV (MediaCodec). À désactiver si l'image reste noire
+     * alors que le son fonctionne (décodeur de la TV bloqué) : le décodage logiciel est plus lourd mais toujours possible.
+     */
+    var hardwareDecoding: Boolean
+        get() = prefs.getBoolean("hw_decoding", true)
+        set(v) = prefs.edit().putBoolean("hw_decoding", v).apply()
+
     /** Format d'image : 0 = original (bandes noires possibles), 1 = zoom (remplit l'écran), 2 = étiré. */
     var videoFormat: Int
         get() = prefs.getInt("video_format", 0)

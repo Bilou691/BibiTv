@@ -198,7 +198,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
     var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var format by remember { mutableIntStateOf(SettingsStore.videoFormat) }
     var trackMenu by remember { mutableStateOf<Pair<String, List<Pair<String, () -> Unit>>>?>(null) }
-    val state = remember { object { var resumed = -1; var liveRetries = 0; var pfd: ParcelFileDescriptor? = null; var seekTarget = 0L; var streakAt = 0L; var streak = 0; var streakDir = 0 } }
+    val state = remember { object { var resumed = -1; var liveRetries = 0; var pfd: ParcelFileDescriptor? = null; var seekTarget = 0L; var restartAt = 0L; var streakAt = 0L; var streak = 0; var streakDir = 0 } }
 
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -245,7 +245,7 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
             return
         }
         // Décodage matériel (MediaCodec) : indispensable pour la 4K HEVC fluide.
-        media.setHWDecoderEnabled(true, false)
+        media.setHWDecoderEnabled(SettingsStore.hardwareDecoding, false)
         media.addOption(":network-caching=3000")
         mp.media = media
         media.release()
@@ -348,6 +348,16 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
         })
     }
 
+    /** Image noire avec du son : bascule décodage matériel / logiciel et relance la lecture à la même position. */
+    fun toggleDecoder() {
+        val hw = !SettingsStore.hardwareDecoding
+        SettingsStore.hardwareDecoding = hw
+        state.restartAt = if (req.isLive) 0 else time
+        state.resumed = -1
+        showOsd(if (hw) "Décodage matériel" else "Décodage logiciel", 2500)
+        playAt(index)
+    }
+
     fun cycleFormat() {
         format = (format + 1) % 3
         SettingsStore.videoFormat = format
@@ -385,10 +395,12 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                     playing = true; buffering = false; error = null; state.liveRetries = 0
                     seekable = mp.isSeekable
                     val e = entry()
-                    if (state.resumed != index && e.startMs > 5000 && mp.isSeekable) {
-                        mp.setTime(e.startMs)
-                        showOsd("Reprise à ${fmt(e.startMs)}")
+                    val startAt = if (state.restartAt > 0) state.restartAt else e.startMs
+                    if (state.resumed != index && startAt > 5000 && mp.isSeekable) {
+                        mp.setTime(startAt)
+                        if (state.restartAt <= 0) showOsd("Reprise à ${fmt(startAt)}")
                     }
+                    state.restartAt = 0
                     state.resumed = index
                     if (tv && SettingsStore.matchFrameRate && activity != null) scope.launch {
                         delay(800)
@@ -674,6 +686,8 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                             )
                         }, compact = true)
                         PillButton(formatName(format), { cycleFormat() }, compact = true)
+                        PillButton(if (SettingsStore.hardwareDecoding) "Image noire ?" else "Décodage logiciel", { toggleDecoder() }, compact = true,
+                            selected = !SettingsStore.hardwareDecoding)
                         PillButton("Audio", { tracksMenu(true) }, compact = true)
                         PillButton("Sous-titres", { tracksMenu(false) }, compact = true)
                     }
