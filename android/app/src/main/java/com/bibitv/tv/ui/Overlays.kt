@@ -448,6 +448,18 @@ fun SettingsScreen(vm: AppViewModel) {
                 }, if (com.bibitv.tv.data.Device.isTv) Modifier else Modifier.focusRequester(first), activeColor = if (direct) C.Green else null)
             }
 
+            var hw by remember { mutableStateOf(SettingsStore.hardwareDecoding) }
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Décodage vidéo matériel", color = C.Text, fontSize = 16.sp)
+                    Text("À désactiver si l'image reste noire alors que le son fonctionne (le décodage logiciel est plus lourd en 4K).",
+                        color = C.Text2, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, end = 12.dp))
+                }
+                PillButton(if (hw) "Activé" else "Désactivé", {
+                    hw = !hw; SettingsStore.hardwareDecoding = hw
+                }, activeColor = if (hw) C.Green else null)
+            }
+
             Text("PLAYLISTS", color = C.Text2, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 26.dp, bottom = 10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
