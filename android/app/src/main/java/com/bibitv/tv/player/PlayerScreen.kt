@@ -364,7 +364,10 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                 t.name.isNullOrBlank() -> "Piste ${t.id}"
                 else -> t.name
             }
-            label to { if (audio) mp.setAudioTrack(t.id) else mp.setSpuTrack(t.id); Unit }
+            label to {
+                if (audio) mp.setAudioTrack(t.id) else mp.setSpuTrack(t.id)
+                showOsd((if (audio) "Audio : " else "Sous-titres : ") + label.trim().removePrefix("✓").trim(), 1800)
+            }
         }
         trackMenu = (if (audio) "Langue audio" else "Sous-titres") to actions.ifEmpty { listOf((if (audio) "Aucune piste audio" else "Aucun sous-titre") to {}) }
     }
@@ -478,6 +481,13 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
     LaunchedEffect(controls) {
         if (tv) runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
     }
+    // Menu Audio / Sous-titres refermé : le focus revient aux contrôles (sinon plus aucune touche ne répond après le choix).
+    LaunchedEffect(trackMenu != null) {
+        if (tv && trackMenu == null) {
+            delay(60)
+            runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+        }
+    }
 
     BackHandler {
         when {
@@ -497,6 +507,8 @@ fun PlayerScreen(req: PlayerRequest, vm: AppViewModel, onClose: () -> Unit) {
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 lastKey = System.currentTimeMillis()
                 when (ev.key) {
+                    // Retour / Échap quand le menu des pistes est ouvert : on le ferme tout de suite, quel que soit l'élément focalisé.
+                    Key.Back, Key.Escape -> if (trackMenu != null) { trackMenu = null; true } else false
                     Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { togglePause(); true }
                     Key.MediaFastForward -> { seekBy(30); true }
                     Key.MediaRewind -> { seekBy(-10); true }
